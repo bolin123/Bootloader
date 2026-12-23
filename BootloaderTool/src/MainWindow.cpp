@@ -37,7 +37,7 @@
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent),
-      cbChannel(0), btnScan(0), btnConnect(0), lblBaud(0), lblCanState(0),
+      cbDevice(0), cbChannel(0), btnScan(0), btnConnect(0), lblBaud(0), lblCanState(0),
       edtPkgPath(0), btnBrowse(0), grpPkgInfo(0),
       lblNodeId(0), lblDevType(0), lblVer(0), lblFwSize(0), lblCrc32(0),
       lblLoadAddr(0), lblPkgCheck(0), tblDevices(0), btnRefresh(0), btnQueryInfo(0), btnDiag(0),
@@ -89,6 +89,8 @@ MainWindow::MainWindow(QWidget *parent)
     /* 日志模型 */
     connect(m_log,  &LogModel::lineAdded,        this, &MainWindow::onLogLineAdded);
     /* 按钮 */
+    connect(cbDevice, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged),
+            this, &MainWindow::onDeviceChanged);
     connect(btnConnect,     &QPushButton::clicked, this, &MainWindow::onConnectClicked);
     connect(btnScan,        &QPushButton::clicked, this, &MainWindow::onScanClicked);
     connect(btnBrowse,      &QPushButton::clicked, this, &MainWindow::onBrowseClicked);
@@ -112,7 +114,7 @@ MainWindow::MainWindow(QWidget *parent)
     m_worker->start();
     m_log->append(LogModel::Info,
                   QString("CRC 自检 %1").arg(crcSelfTest() ? "PASS" : "FAIL"));
-    m_log->append(LogModel::Info, QString("加载 PCANBasic.dll"));
+    m_log->append(LogModel::Info, QString("加载 PCAN 驱动（PCANBasic.dll）"));
     m_worker->loadAndScan(QString("PCANBasic.dll"));
 }
 
@@ -136,6 +138,9 @@ void MainWindow::buildUi()
     resize(1100, 760);
 
     /* ---- 连接栏 ---- */
+    cbDevice  = new QComboBox(this);            cbDevice->setObjectName("cbDevice");
+    cbDevice->addItem("PCAN (PCANBasic.dll)",       (int)CanDevPcan);
+    cbDevice->addItem("CANalyst-2 (ControlCAN.dll)", (int)CanDevCanalyst2);
     cbChannel = new QComboBox(this);            cbChannel->setObjectName("cbChannel");
     btnScan   = new QPushButton("扫描通道", this); btnScan->setObjectName("btnScan");
     btnConnect= new QPushButton("连接", this);   btnConnect->setObjectName("btnConnect");
@@ -143,6 +148,8 @@ void MainWindow::buildUi()
     lblCanState = new QLabel("● 未连接", this);  lblCanState->setObjectName("lblCanState");
 
     QHBoxLayout *conn = new QHBoxLayout();
+    conn->addWidget(new QLabel("设备", this));
+    conn->addWidget(cbDevice);
     conn->addWidget(new QLabel("通道", this));
     conn->addWidget(cbChannel, 1);
     conn->addWidget(btnScan);
@@ -231,7 +238,7 @@ void MainWindow::buildUi()
         m_steps.append(l);
     }
 
-    lblHint = new QLabel("请先连接 PCAN 通道", this);
+    lblHint = new QLabel("请先连接 CAN 通道", this);
     lblHint->setObjectName("lblHint");
     lblHint->setWordWrap(true);
     lblHint->setMinimumHeight(30);
@@ -388,6 +395,7 @@ void MainWindow::refreshButtons()
     btnConnect->setText(m_connected ? "断开" : "连接");
     btnConnect->setEnabled(!busy);
     cbChannel->setEnabled(!m_connected);
+    cbDevice->setEnabled(!m_connected && !busy);
     btnScan->setEnabled(!m_connected);
     btnBrowse->setEnabled(!busy);
     btnRefresh->setEnabled((s == 2) || (s == 6) || (s == 0));
@@ -552,7 +560,9 @@ void MainWindow::onChannelOpened(bool ok, const QString &msg)
 {
     m_connected = ok;
     m_log->append(ok ? LogModel::Info : LogModel::Error, msg);
-    lblCanState->setText(ok ? "● PCAN 已连接" : "● 连接失败");
+    QString dev = (cbDevice->currentData().toInt() == (int)CanDevCanalyst2)
+                ? QString("CANalyst-2") : QString("PCAN");
+    lblCanState->setText(ok ? ("● " + dev + " 已连接") : "● 连接失败");
     lblCanState->setStyleSheet(ok ? "color:#1a7f37;" : "color:#c02020;");
     cbChannel->setEnabled(!ok);
     if (ok) {
@@ -779,6 +789,31 @@ void MainWindow::onSessionSummary(const QString &text)
 /* ========================================================================== */
 /* 用户动作                                                                    */
 /* ========================================================================== */
+void MainWindow::onDeviceChanged(int index)
+{
+    Q_UNUSED(index);
+    int dev = cbDevice->currentData().toInt();
+    bool canalyst = (dev == (int)CanDevCanalyst2);
+    QString name = canalyst ? QString("CANalyst-2") : QString("PCAN");
+    QString dll  = canalyst ? QString("ControlCAN.dll") : QString("PCANBasic.dll");
+
+    if (m_connected) {
+        post(CanWorker::CmdClose);
+        m_connected = false;
+        lblCanState->setText("● 未连接");
+        lblCanState->setStyleSheet("");
+        cbChannel->setEnabled(true);
+        applyState(0);
+    }
+    cbChannel->clear();
+    m_handles.clear();
+    m_log->append(LogModel::Info, QString("切换设备：%1，加载 %2").arg(name).arg(dll));
+    /* 队列顺序：先换驱动实例，再加载新 dll，最后扫描通道 */
+    post(CanWorker::CmdSelectDevice, (quint32)dev);
+    m_worker->loadAndScan(dll);
+    refreshButtons();
+}
+
 void MainWindow::onConnectClicked()
 {
     if (m_connected) {

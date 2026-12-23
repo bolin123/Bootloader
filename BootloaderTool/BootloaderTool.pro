@@ -19,7 +19,8 @@ SOURCES += \
     src/FirmwarePackage.cpp \
     src/Crc32.cpp \
     src/CanWorker.cpp \
-    src/PcanDriver.cpp
+    src/PcanDriver.cpp \
+    src/CanalystDriver.cpp
 
 HEADERS += \
     src/MainWindow.h \
@@ -30,11 +31,16 @@ HEADERS += \
     src/Crc32.h \
     src/CanWorker.h \
     src/PcanDriver.h \
+    src/CanalystDriver.h \
+    src/ICanDriver.h \
     src/ProtoDefs.h \
-    thirdparty/PCANBasic.h
+    thirdparty/PCANBasic.h \
+    thirdparty/ControlCAN.h
 
-# PCANBasic.dll 通过 QLibrary 运行时加载，无需 .lib；部署到 exe 同目录。
-# 本机已装 PEAK 驱动：C:/Windows/System32/PCANBasic.dll（x64，10/10 符号实测可解析）。
+# 两个厂商 DLL 都通过 QLibrary 运行时加载，无需 .lib；部署到 exe 同目录。
+# PCAN       : C:/Windows/System32/PCANBasic.dll（x64，PEAK 驱动自带）
+# CANalyst-2 : 二次开发库文件/x64/ControlCAN.dll（x64！例程 CAN/ 目录里那份是 32 位，
+#              64 位进程加载不了，必须拷 x64 版到 bin/）
 # winmm：timeBeginPeriod/timeEndPeriod，用于把 worker 定时精度提到 1 ms。
 LIBS    += -lwinmm
 DESTDIR  = $$PWD/bin

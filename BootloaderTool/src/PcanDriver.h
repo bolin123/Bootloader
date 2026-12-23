@@ -12,21 +12,15 @@
 #include <QString>
 #include <QVector>
 #include "PCANBasic.h"
+#include "ICanDriver.h"
 
 class QLibrary;
 
-class PcanDriver
+class PcanDriver : public ICanDriver
 {
 public:
-    /** 内部帧表示（与协议无关，仅做 TPCANMsg 转换） */
-    struct Frame {
-        quint32 id;
-        quint8  dlc;
-        quint8  flags;      /* 原始 MSGTYPE，供 CanWorker 过滤扩展/遥控/状态帧 */
-        quint8  data[8];
-        quint64 tsUs;       /* 时间戳，微秒 */
-        Frame();
-    };
+    /** 内部帧表示（统一到抽象层 CanFrame，保留旧名字兼容既有测试） */
+    typedef CanFrame Frame;
 
     /** 通道扫描结果 */
     struct ChannelInfo {
@@ -54,6 +48,12 @@ public:
 
     PcanDriver();
     ~PcanDriver();
+
+    /* ---- ICanDriver ---- */
+    QString deviceName() const Q_DECL_OVERRIDE;
+    QString defaultDll() const Q_DECL_OVERRIDE;
+    QVector<CanChannelInfo> scanChannels() Q_DECL_OVERRIDE;
+    bool openChannel(quint32 handle, QString *err = 0) Q_DECL_OVERRIDE;
 
     /** 加载 dll 并解析全部符号；失败时 err 带可读原因 */
     bool load(const QString &dllPath, QString *err = 0);

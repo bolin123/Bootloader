@@ -9,12 +9,6 @@
 
 static_assert(sizeof(TPCANMsg) == 16, "TPCANMsg layout mismatch with PCANBasic.h");
 
-PcanDriver::Frame::Frame()
-    : id(0U), dlc(0U), flags(0U), tsUs(0U)
-{
-    memset(data, 0, sizeof(data));
-}
-
 PcanDriver::ChannelInfo::ChannelInfo()
     : handle(PCAN_NONEBUS), deviceNumber(0U), label(), available(false),
       lastStatus(PCAN_ERROR_OK)
@@ -34,6 +28,39 @@ PcanDriver::PcanDriver()
 PcanDriver::~PcanDriver()
 {
     unload();
+}
+
+/* ========================================================================== */
+/* ICanDriver 适配层：把原有 PCAN 特定 API 映射到统一接口                       */
+/* ========================================================================== */
+QString PcanDriver::deviceName() const
+{
+    return QString("PCAN");
+}
+
+QString PcanDriver::defaultDll() const
+{
+    return QString("PCANBasic.dll");
+}
+
+QVector<CanChannelInfo> PcanDriver::scanChannels()
+{
+    QVector<ChannelInfo> src = scan();
+    QVector<CanChannelInfo> out;
+    int i;
+    for (i = 0; i < src.size(); i++) {
+        CanChannelInfo c;
+        c.handle    = (quint32)src[i].handle;
+        c.label     = src[i].label;
+        c.available = src[i].available;
+        out.append(c);
+    }
+    return out;
+}
+
+bool PcanDriver::openChannel(quint32 handle, QString *err)
+{
+    return open((TPCANHandle)handle, PCAN_BAUD_250K, err);
 }
 
 void PcanDriver::clearError(QString *err)

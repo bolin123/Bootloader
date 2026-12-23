@@ -16,7 +16,8 @@
 #include <QStringList>
 #include <QList>
 #include <QByteArray>
-#include "PcanDriver.h"
+#include "ICanDriver.h"
+#include "PCANBasic.h"
 #include "UpgradeController.h"
 
 class CanWorker : public QThread, public ICanSink
@@ -25,8 +26,9 @@ class CanWorker : public QThread, public ICanSink
 public:
     enum CommandType {
         CmdLoad = 0,       /* text = dll 路径 */
+        CmdSelectDevice,   /* u32 = CanDeviceType：切换 PCAN / CANalyst-2 驱动 */
         CmdScan,
-        CmdOpen,           /* u32 = TPCANHandle, text = 通道标签 */
+        CmdOpen,           /* u32 = 驱动自定义通道 handle, text = 通道标签 */
         CmdClose,
         CmdReset,          /* 重置总线（诊断页二次确认后） */
         CmdStop,
@@ -89,7 +91,7 @@ private:
     void     drainReceive(quint32 now);
     void     emitError(const QString &msg);
 
-    PcanDriver         m_driver;
+    ICanDriver        *m_driver;   /* 当前驱动，只在本线程内创建/销毁 */
     UpgradeController *m_ctrl;
     QMutex             m_mutex;
     QQueue<Command>    m_queue;

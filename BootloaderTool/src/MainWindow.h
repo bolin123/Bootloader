@@ -57,6 +57,7 @@ private slots:
     void onHeartbeatInfo(int activeCh, bool consistent);
     void onSessionSummary(const QString &text);
 
+    void onDeviceChanged(int index);
     void onConnectClicked();
     void onScanClicked();
     void onBrowseClicked();
@@ -87,6 +88,7 @@ private:
     static QString kvValue(const QString &kv, const QString &key);
 
     /* 连接栏 */
+    QComboBox      *cbDevice;   /* PCAN / CANalyst-2 */
     QComboBox      *cbChannel;
     QPushButton    *btnScan;
     QPushButton    *btnConnect;

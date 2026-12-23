@@ -9,6 +9,8 @@
 #include <QMetaType>
 #include <QMutexLocker>
 #include "CanWorker.h"
+#include "PcanDriver.h"
+#include "CanalystDriver.h"
 #include "ProtoDefs.h"
 
 CanWorker::Command::Command()
@@ -17,7 +19,8 @@ CanWorker::Command::Command()
 }
 
 CanWorker::CanWorker(QObject *parent)
-    : QThread(parent), m_ctrl(0), m_stop(false), m_rawEnabled(false),
+    : QThread(parent), m_driver(new PcanDriver()), m_ctrl(0),
+      m_stop(false), m_rawEnabled(false),
       m_evt(0), m_lastStatsMs(0U)
 {
     qRegisterMetaType<QByteArray>("QByteArray");
@@ -32,6 +35,8 @@ CanWorker::~CanWorker()
     c.type = CmdStop;
     postCommand(c);
     stop();
+    delete m_driver;
+    m_driver = 0;
 }
 
 UpgradeController *CanWorker::controller() const
@@ -84,7 +89,7 @@ void CanWorker::stop()
 
 void CanWorker::sinkSendFrame(quint32 id, const quint8 *data, quint8 dlc)
 {
-    PcanDriver::Frame f;
+    CanFrame f;
     QString err;
     if ((dlc < 2U) || (dlc > 8U)) {
         emitError(QString("协议层请求发送非法 DLC=%1").arg((int)dlc));
@@ -93,19 +98,19 @@ void CanWorker::sinkSendFrame(quint32 id, const quint8 *data, quint8 dlc)
     f.id  = id;
     f.dlc = dlc;
     memcpy(f.data, data, (size_t)dlc);
-    if (!m_driver.write(f, &err)) {
+    if (!m_driver->write(f, &err)) {
         emitError(err);
     }
 }
 
 void CanWorker::drainReceive(quint32 now)
 {
-    PcanDriver::Frame f;
+    CanFrame f;
     int i;
     /* 一次最多抽 64 帧，避免长时间占住循环 */
     for (i = 0; i < 64; i++) {
         QString err;
-        if (!m_driver.read(&f, &err)) {
+        if (!m_driver->read(&f, &err)) {
             if (!err.isEmpty()) {
                 emitError(err);
             }
@@ -130,15 +135,28 @@ void CanWorker::handleCommand(const Command &cmd, quint32 now)
 {
     QString err;
     switch (cmd.type) {
+    case CmdSelectDevice: {
+        /* 切换驱动：先断开旧设备，再创建新的驱动实例（仅本线程持有） */
+        m_ctrl->connectionLost();
+        m_driver->unload();
+        delete m_driver;
+        m_driver = (cmd.u32 == (quint32)CanDevCanalyst2)
+                 ? static_cast<ICanDriver *>(new CanalystDriver())
+                 : static_cast<ICanDriver *>(new PcanDriver());
+        m_evt = 0;
+        emit driverReady(true, QString("已切换到 %1 驱动").arg(m_driver->deviceName()));
+        break;
+    }
     case CmdLoad:
-        if (m_driver.load(cmd.text, &err)) {
-            emit driverReady(true, QString("PCANBasic.dll 已加载"));
+        if (m_driver->load(cmd.text, &err)) {
+            emit driverReady(true, QString("%1 已加载（%2）")
+                             .arg(cmd.text).arg(m_driver->deviceName()));
         } else {
             emit driverReady(false, err);
         }
         break;
     case CmdScan: {
-        QVector<PcanDriver::ChannelInfo> list = m_driver.scan();
+        QVector<CanChannelInfo> list = m_driver->scanChannels();
         QStringList labels;
         QList<int>  handles;
         QList<bool> avail;
@@ -152,9 +170,9 @@ void CanWorker::handleCommand(const Command &cmd, quint32 now)
         break;
     }
     case CmdOpen:
-        if (m_driver.open((TPCANHandle)cmd.u32, PCAN_BAUD_250K, &err)) {
+        if (m_driver->openChannel(cmd.u32, &err)) {
             m_ctrl->setChannel(cmd.u32, cmd.text);
-            m_evt = m_driver.receiveEvent();
+            m_evt = m_driver->receiveEvent();
             emit channelOpened(true, QString("通道已打开，250 Kbps"));
         } else {
             m_evt = 0;
@@ -163,16 +181,16 @@ void CanWorker::handleCommand(const Command &cmd, quint32 now)
         break;
     case CmdClose:
         m_ctrl->connectionLost();
-        m_driver.close();
+        m_driver->close();
         m_evt = 0;
         break;
     case CmdReset:
-        if (!m_driver.reset(&err)) {
+        if (!m_driver->reset(&err)) {
             emitError(err);
         }
         break;
     case CmdWrite: {
-        PcanDriver::Frame f;
+        CanFrame f;
         int n = cmd.bytes.size();
         if ((n < 2) || (n > 8)) {
             emitError(QString("发送帧 DLC 非法: ") + QString::number(n));
@@ -181,7 +199,7 @@ void CanWorker::handleCommand(const Command &cmd, quint32 now)
         f.id  = BL_ID_BROADCAST;
         f.dlc = (quint8)n;
         memcpy(f.data, cmd.bytes.constData(), (size_t)n);
-        if (!m_driver.write(f, &err)) {
+        if (!m_driver->write(f, &err)) {
             emitError(err);
         }
         break;
@@ -230,7 +248,7 @@ void CanWorker::run()
             }
             handleCommand(cmd, now);
         }
-        if (m_driver.isOpen()) {
+        if (m_driver->isOpen()) {
             if (m_evt != 0) {
                 DWORD w = WaitForSingleObject((HANDLE)m_evt, 1U);
                 if (w == WAIT_FAILED) {
@@ -246,11 +264,11 @@ void CanWorker::run()
         m_ctrl->tick(now);
         if ((quint32)(now - m_lastStatsMs) >= 100U) {
             m_lastStatsMs = now;
-            emit busStats(m_driver.rxCount(), m_driver.txCount(),
-                          m_driver.errorCount());
+            emit busStats(m_driver->rxCount(), m_driver->txCount(),
+                          m_driver->errorCount());
         }
     }
-    m_driver.close();
-    m_driver.unload();
+    m_driver->close();
+    m_driver->unload();
     timeEndPeriod(period);
 }

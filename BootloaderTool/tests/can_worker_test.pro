@@ -10,6 +10,7 @@ SOURCES += \
     $$PWD/../src/CanWorker.cpp \
     $$PWD/../src/UpgradeController.cpp \
     $$PWD/../src/PcanDriver.cpp \
+    $$PWD/../src/CanalystDriver.cpp \
     $$PWD/../src/FirmwarePackage.cpp \
     $$PWD/../src/Crc32.cpp
 
